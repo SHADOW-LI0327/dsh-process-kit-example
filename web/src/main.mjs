@@ -4,7 +4,7 @@
  * 五个功能面共用同一份首帧文档；脚本接手后按路由重绘内容区，
  * 所有数据来自 `/api/v1`，页面不持有任何本地业务副本。
  */
-import { api } from './api.mjs';
+import { api, errorMessage } from './api.mjs';
 import { el, emptyState, pageHead } from './components.mjs';
 import { renderAuth } from './pages/auth.mjs';
 import { renderCart } from './pages/cart.mjs';
@@ -28,6 +28,16 @@ import {
 
 const view = document.getElementById('view');
 const searchInput = document.getElementById('search-input');
+const skipLink = document.querySelector('a.skip-link');
+
+// 哈希路由会把 `#view` 当成一次路由跳转（#view → notfound）。skip link 只应移动焦点，
+// 不应改变路由；保留 href 供无脚本场景做锚点跳转。
+if (skipLink && view) {
+  skipLink.addEventListener('click', (event) => {
+    event.preventDefault();
+    view.focus();
+  });
+}
 
 /** 搜索关键词只做本地筛选，不进 URL、不发请求。 */
 let keyword = '';
@@ -35,7 +45,10 @@ let keyword = '';
 function markTab(routeName) {
   const active = tabOf(routeName);
   for (const item of document.querySelectorAll('.tabbar__item')) {
-    item.classList.toggle('is-active', item.dataset.tab === active);
+    const current = item.dataset.tab === active;
+    item.classList.toggle('is-active', current);
+    if (current) item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
   }
 }
 
@@ -101,7 +114,18 @@ async function render() {
       order = null;
     }
     if (parseRoute(window.location.hash).name !== 'order') return;
-    renderOrderDetail(view, { order });
+    const runAction = async (action) => {
+      try {
+        if (action === 'cancel') await api.cancelOrder(route.orderNo);
+        else await api.completeOrder(route.orderNo);
+        await loadOrders();
+        const next = await api.order(route.orderNo);
+        renderOrderDetail(view, { order: next, onAction: runAction });
+      } catch (error) {
+        renderOrderDetail(view, { order, onAction: runAction, error: errorMessage(error) });
+      }
+    };
+    renderOrderDetail(view, { order, onAction: runAction });
     return;
   }
   if (route.name === 'me') {

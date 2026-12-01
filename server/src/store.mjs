@@ -217,6 +217,16 @@ export function createStore({ db, now = () => Date.now() } = {}) {
     },
     listOrdersByUser: (userId, limit, offset) =>
       many('SELECT * FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT ? OFFSET ?', userId, limit, offset),
+    allOrdersByUser: (userId) =>
+      many('SELECT * FROM orders WHERE user_id = ? ORDER BY id DESC', userId),
+    /** 账号删除：订单保留但去身份，避免把历史订单连同个人信息一起丢掉。 */
+    anonymizeOrders: (userId) => run('UPDATE orders SET user_id = NULL WHERE user_id = ?', userId).changes,
+    deleteUser: (userId) => run('DELETE FROM users WHERE id = ?', userId).changes,
+    /** 条件状态迁移：只有当前状态仍为 `from` 才成功，防止并发重复取消/完成。 */
+    updateOrderStatus: ({ id, userId, from, to }) =>
+      run('UPDATE orders SET status = ? WHERE id = ? AND user_id = ? AND status = ?', to, id, userId, from).changes,
+    /** 取消订单时把下单扣掉的库存加回去；与状态迁移同一事务。 */
+    restoreStock: (id, quantity) => run('UPDATE products SET stock = stock + ? WHERE id = ?', quantity, id),
     findOrderByNo: (no) => one('SELECT * FROM orders WHERE no = ?', no),
     findOrderById: (id) => one('SELECT * FROM orders WHERE id = ?', id),
     orderItems: (orderId) => many('SELECT * FROM order_items WHERE order_id = ? ORDER BY seq ASC', orderId),

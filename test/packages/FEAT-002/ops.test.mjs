@@ -105,22 +105,27 @@ async function inflightOrderShutdown({ dbPath, port, tag }) {
   });
 }
 
-test('监听端口可配（AC-25）', async () => {
+test('监听端口可配（AC-25）', async (t) => {
   await withTempDb(async ({ dbPath, path }) => {
-    // ① 默认：只绑本机 + 端口 3000
-    assert.equal(
-      await isPortFree(3000),
-      true,
-      '装置冲突：常驻端口 3000 已被占用，无法验证默认端口 —— 请在 3000 空闲时复跑本用例',
-    );
-    await withServerProcess({ DB_PATH: dbPath, SESSION_SECRET: SECRET }, async (proc) => {
-      assert.ok(await waitForTcp(3000, { timeoutMs: 8000 }), '不带 HOST/PORT 时必须监听默认 3000');
-      const ports = listeningPorts(proc.pid);
-      if (ports) assert.deepStrictEqual(ports, [3000], `默认形态只应监听 3000，实际 ${JSON.stringify(ports)}`);
-      const res = await fetch('http://127.0.0.1:3000/health');
-      assert.equal(res.status, 200, `默认形态下 /health 必须 200，实际 ${res.status}`);
-      await proc.stop('SIGTERM', 4000);
-    }, { clean: true });
+    // ① 默认：只绑本机 + 端口 3000。仅这一档依赖常驻端口；被占用时只跳过 ①，
+    //    ②（HOST/PORT=0）与 ③（固定端口）不受影响，必须继续跑。
+    if (await isPortFree(3000)) {
+      await withServerProcess({ DB_PATH: dbPath, SESSION_SECRET: SECRET }, async (proc) => {
+        assert.ok(await waitForTcp(3000, { timeoutMs: 8000 }), '不带 HOST/PORT 时必须监听默认 3000');
+        const ports = listeningPorts(proc.pid);
+        if (ports) assert.deepStrictEqual(ports, [3000], `默认形态只应监听 3000，实际 ${JSON.stringify(ports)}`);
+        const lsof = (await import('node:child_process')).execFileSync(
+          'lsof', ['-p', String(proc.pid), '-a', '-iTCP', '-sTCP:LISTEN', '-P', '-n'], { encoding: 'utf8' },
+        );
+        assert.match(lsof, /127\.0\.0\.1:3000/, `默认形态必须绑定回环地址，实际 lsof：${lsof}`);
+        assert.doesNotMatch(lsof, /\*:3000/, `默认形态不得绑定 0.0.0.0，实际 lsof：${lsof}`);
+        const res = await fetch('http://127.0.0.1:3000/health');
+        assert.equal(res.status, 200, `默认形态下 /health 必须 200，实际 ${res.status}`);
+        await proc.stop('SIGTERM', 4000);
+      }, { clean: true });
+    } else {
+      t.diagnostic('环境：端口 3000 被占用，仅跳过 AC-25 ① 默认端口档；②③ 仍执行');
+    }
 
     // ② HOST=0.0.0.0 + PORT=0（哨兵：系统分配）
     await withServerProcess(envFor(path('b.db'), 0, { HOST: '0.0.0.0', PORT: '0' }), async (proc) => {
@@ -624,5 +629,29 @@ test('开发档密钥跳过落盘（AC-63）', async (t) => {
       );
       assert.equal(await isPortFree(prodPort), true, '生产档对照：不得留下监听端口');
     });
+  });
+});
+
+test('性能冒烟：本地 p95 在预算内（AC 性能）', async () => {
+  await withTempDb(async ({ dbPath }) => {
+  await withApp({ dbPath }, async (app) => {
+    const client = newClient(app);
+    const measure = async (path) => {
+      const samples = [];
+      for (let i = 0; i < 20; i += 1) {
+        const started = process.hrtime.bigint();
+        const res = await client.get(path);
+        const elapsed = Number(process.hrtime.bigint() - started) / 1e6;
+        assert.ok(res.status < 500, `${path} 不得 5xx，实际 ${res.status}`);
+        samples.push(elapsed);
+      }
+      samples.sort((a, b) => a - b);
+      return samples[Math.floor(samples.length * 0.95)];
+    };
+    for (const path of ['/', '/api/v1/products']) {
+      const p95 = await measure(path);
+      assert.ok(p95 <= 200, `${path} p95=${p95.toFixed(1)}ms 超出本地预算 200ms`);
+    }
+  });
   });
 });

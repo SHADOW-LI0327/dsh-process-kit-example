@@ -58,7 +58,7 @@ export const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
 export const APP_ENTRY_URL = new URL('../../../../server/src/app.mjs', import.meta.url);
 export const SERVER_ENTRY = 'server/src/index.mjs';
 
-/** 契约六的封闭错误码词表（15 码）；测试只允许出现词表内码。 */
+/** 契约六的封闭错误码词表（16 码）；测试只允许出现词表内码。 */
 export const ERROR_CODES = Object.freeze([
   'INVALID_BODY',
   'INVALID_QUANTITY',
@@ -72,6 +72,7 @@ export const ERROR_CODES = Object.freeze([
   'OUT_OF_STOCK',
   'INSUFFICIENT_STOCK',
   'EMAIL_TAKEN',
+  'ORDER_STATE_CONFLICT',
   'PAYLOAD_TOO_LARGE',
   'RATE_LIMITED',
   'INTERNAL_ERROR',

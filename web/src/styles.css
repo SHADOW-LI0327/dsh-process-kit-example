@@ -30,6 +30,27 @@
   box-sizing: border-box;
 }
 
+:focus-visible {
+  outline: 3px solid var(--accent-fill);
+  outline-offset: 2px;
+}
+
+.skip-link {
+  position: absolute;
+  left: 12px;
+  top: -48px;
+  z-index: 100;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-card);
+}
+
+.skip-link:focus {
+  top: 12px;
+}
+
 html,
 body {
   margin: 0;
@@ -135,6 +156,12 @@ button {
   border-color: var(--accent-fill);
   border-width: 2px;
   background: var(--surface);
+}
+
+.search__input:focus-visible,
+.field__input:focus-visible {
+  outline: 3px solid var(--accent-fill);
+  outline-offset: 2px;
 }
 
 /* ── 页面骨架 ─────────────────────────────────────────────────────────── */
@@ -286,6 +313,11 @@ button {
   padding: 8px;
 }
 
+.card__link:focus-visible {
+  outline: 3px solid var(--accent-fill);
+  outline-offset: -4px;
+}
+
 .card__img {
   display: block;
   width: 100%;
@@ -393,6 +425,11 @@ button {
   border-color: #edeff2;
   background: #edeff2;
   color: #1f2329;
+}
+
+.btn--danger {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--surface));
+  color: var(--danger);
 }
 
 /* 详情底栏：次按钮 + 主按钮同为 48px 高、24px 圆角（规格 UI-22 的字面值）。 */

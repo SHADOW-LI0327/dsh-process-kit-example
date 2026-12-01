@@ -50,7 +50,7 @@ const PASSWORD_MAX_LENGTH = 128;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** 口令派生的内存硬参数：与契约一致，`maxmem` 必须显式给足（默认上限小于所需内存）。 */
 const SCRYPT_KEYLEN = 64;
-const SCRYPT_OPTIONS = Object.freeze({ N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+const SCRYPT_OPTIONS = Object.freeze({ N: 65536, r: 8, p: 1, maxmem: 128 * 1024 * 1024 });
 /**
  * 账号不存在时用的哑元行：让「邮箱不存在」与「口令错」付出同一次派生代价。
  * 值是固定的假盐 + 全零派生值，只用于消耗等量计算，不参与任何判定。
@@ -69,6 +69,9 @@ const RATE_LIMIT_IN_FLIGHT_MAX = 16;
 /** 限流桶的键数超过它就顺手扫一遍过期键：匿名请求的键不能再无界堆在内存里。 */
 const RATE_LIMIT_SWEEP_THRESHOLD = 512;
 const SHUTDOWN_GRACE_MS = 10_000;
+/** 单账号登录失败退避：15 分钟窗口内 10 次失败即锁到窗口结束（按邮箱哈希，不存明文）。 */
+const LOGIN_FAILURE_LIMIT = 10;
+const LOGIN_FAILURE_WINDOW_MS = 15 * 60 * 1000;
 
 function readVersion() {
   try {
@@ -278,6 +281,7 @@ export function createApp(options = {}) {
   });
   const startedAt = now();
   const cookieOptions = { secure: config.cookieSecure };
+  const loginFailures = new Map();
   let inFlightWrites = 0;
 
   // ── 身份 ──────────────────────────────────────────────────────────────────
@@ -348,7 +352,9 @@ export function createApp(options = {}) {
 
   function readJsonBody(request) {
     const contentType = String(request.headers['content-type'] ?? '').toLowerCase();
-    if (!contentType.includes('application/json')) raise('INVALID_BODY');
+    // Compare the MIME type itself, not a substring: `text/plain;charset=application/json`
+    // is a CORS-safelisted simple request and must not pass as JSON.
+    if (contentType.split(';')[0].trim() !== 'application/json') raise('INVALID_BODY');
     const raw = request.body;
     if (!raw || raw.length === 0) raise('INVALID_BODY');
     let parsed;
@@ -431,11 +437,36 @@ export function createApp(options = {}) {
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     const password = typeof body.password === 'string' ? body.password : '';
     const row = email ? store.findUserByEmail(email) : undefined;
+    const emailKey = hashToken(email || '<empty>', sessionSecret).slice(0, 32);
     // 口令错与邮箱不存在返回逐字相同的响应：否则这个端点就成了账号枚举器。
     // 时序上也要一样：账号不存在照样按同参数跑一次派生（哑元盐），不得提前短路返回 ——
     // 否则「响应快 = 账号不存在」本身就是枚举器。
     const matched = await verifyPassword(password, row ?? DUMMY_PASSWORD_ROW);
-    if (!row || !password || !matched) raise('INVALID_CREDENTIALS');
+    if (!row || !password || !matched) {
+      // 读-改-写必须全部在 await 之后同步完成；否则并发失败会各自覆盖 count（P1-1）。
+      const previous = loginFailures.get(emailKey);
+      const current = previous && previous.resetAt > request.at
+        ? previous
+        : { count: 0, resetAt: request.at + LOGIN_FAILURE_WINDOW_MS };
+      current.count += 1;
+      loginFailures.set(emailKey, current);
+      // 有界清扫：随机邮箱流量不能把 Map 撑爆（P1-3）。
+      if (loginFailures.size > 512) {
+        for (const [key, entry] of loginFailures) {
+          if (entry.resetAt <= request.at) loginFailures.delete(key);
+        }
+      }
+      if (current.count >= LOGIN_FAILURE_LIMIT) {
+        // 只对失败尝试限速；正确口令仍可登录，避免任意人锁死受害者账号（P1-2）。
+        return json(
+          429,
+          { code: 'RATE_LIMITED', message: ERROR_MESSAGES.RATE_LIMITED },
+          { 'retry-after': String(Math.max(1, Math.ceil((current.resetAt - request.at) / 1000))) },
+        );
+      }
+      raise('INVALID_CREDENTIALS');
+    }
+    loginFailures.delete(emailKey);
 
     const existing = request.actor.kind === 'anon' ? request.actor.cart : undefined;
     const userCartId = store.withTx(() => {
@@ -496,6 +527,40 @@ export function createApp(options = {}) {
 
   function routeMe(request) {
     return ok({ user: userView(requireUser(request.actor)) });
+  }
+
+  /** 账号数据导出：只返回当前账号自身的数据；订单已去掉 user_id。 */
+  function routeExportData(request) {
+    const user = requireUser(request.actor);
+    const row = store.findUserById(user.id);
+    if (!row) raise('UNAUTHENTICATED');
+    const orders = store.allOrdersByUser(user.id).map((order) => orderView(order, store.orderItems(order.id)));
+    return ok({ user: userView(row), orders, exportedAt: new Date(request.at).toISOString() });
+  }
+
+  /**
+   * 账号删除：口令二次确认；会话与购物车随用户级联删除，订单保留但去身份。
+   * 不直接删除订单：历史交易仍需保留；去 user_id 后无法再关联到个人。
+   */
+  async function routeDeleteAccount(request) {
+    const user = requireUser(request.actor);
+    const body = readJsonBody(request);
+    const password = typeof body.password === 'string' ? body.password : '';
+    const row = store.findUserById(user.id);
+    const matched = await verifyPassword(password, row ?? DUMMY_PASSWORD_ROW);
+    if (!row || !password || !matched) raise('INVALID_CREDENTIALS');
+    store.withTx(() => {
+      store.anonymizeOrders(user.id);
+      store.deleteUser(user.id);
+    });
+    return ok(
+      { deleted: true },
+      {
+        headers: {
+          'set-cookie': [clearedCookie('sid', cookieOptions), clearedCookie('cartId', cookieOptions)],
+        },
+      },
+    );
   }
 
   function routeGetCart(request) {
@@ -610,6 +675,29 @@ export function createApp(options = {}) {
     return ok(orderView(order, store.orderItems(order.id)));
   }
 
+  /**
+   * 订单生命周期：paid → completed / cancelled。
+   * 取消必须与库存回补同一事务；条件 UPDATE 防并发重复取消。
+   */
+  function routeOrderAction(request, orderNo, action) {
+    const user = requireUser(request.actor);
+    const order = store.findOrderByNo(orderNo);
+    if (!order || order.user_id !== user.id) raise('NOT_FOUND', 'ORDER_NOT_FOUND');
+    if (order.status !== 'paid') raise('ORDER_STATE_CONFLICT');
+    const target = action === 'cancel' ? 'cancelled' : 'completed';
+    const items = store.orderItems(order.id);
+    const changed = store.withTx(() => {
+      const n = store.updateOrderStatus({ id: order.id, userId: user.id, from: 'paid', to: target });
+      if (n === 0) raise('ORDER_STATE_CONFLICT');
+      if (action === 'cancel') {
+        for (const item of items) store.restoreStock(item.product_id, item.quantity);
+      }
+      return n;
+    });
+    if (changed === 0) raise('ORDER_STATE_CONFLICT');
+    return ok(orderView(store.findOrderById(order.id), store.orderItems(order.id)));
+  }
+
   function routeHealth() {
     let dbOk = true;
     try {
@@ -638,6 +726,26 @@ export function createApp(options = {}) {
     return 'anon';
   }
 
+  /**
+   * CSRF 的第一道机械防线：有 Origin 的写请求必须与当前 Host 同源。
+   * 没有 Origin 的客户端（curl / 服务端调用）不拦；SameSite=Lax 仍保留。
+   * 反代场景下 TRUST_PROXY=1 时用 x-forwarded-host，避免把公网 Origin 与内网 Host 误判为跨源。
+   */
+  function sameOrigin(headers) {
+    const origin = headers.origin;
+    if (origin === undefined || origin === '') return true;
+    let host = headers.host ?? '';
+    if (config.trustProxy) {
+      const forwarded = String(headers['x-forwarded-host'] ?? '').split(',').pop().trim();
+      if (forwarded !== '') host = forwarded;
+    }
+    try {
+      return new URL(origin).host === host;
+    } catch {
+      return false;
+    }
+  }
+
   async function dispatchApi(request) {
     const rest = request.pathname.slice(API_PREFIX.length);
     const segments = rest.split('/').filter((part) => part !== '');
@@ -647,6 +755,13 @@ export function createApp(options = {}) {
     const third = segments[2];
 
     const isWrite = method !== 'GET' && method !== 'HEAD';
+    if (isWrite && !sameOrigin(request.headers)) {
+      return fail('INVALID_BODY');
+    }
+    if (isWrite && ['POST', 'PUT', 'PATCH'].includes(method)) {
+      const mime = String(request.headers['content-type'] ?? '').toLowerCase().split(';')[0].trim();
+      if (mime !== 'application/json') return fail('INVALID_BODY');
+    }
     if (isWrite) {
       const verdict = limiter.check({
         session: sessionKey(request.headers),
@@ -684,6 +799,8 @@ export function createApp(options = {}) {
       if (method === 'POST' && second === 'login' && segments.length === 2) return await routeLogin(request);
       if (method === 'POST' && second === 'logout' && segments.length === 2) return routeLogout(request);
       if (method === 'GET' && second === 'me' && segments.length === 2) return routeMe(request);
+      if (method === 'GET' && second === 'export' && segments.length === 2) return routeExportData(request);
+      if (method === 'POST' && second === 'delete' && segments.length === 2) return await routeDeleteAccount(request);
     }
 
     if (head === 'cart') {
@@ -698,6 +815,9 @@ export function createApp(options = {}) {
       if (method === 'POST' && segments.length === 1) return routeCreateOrder(request);
       if (method === 'GET' && segments.length === 1) return routeListOrders(request);
       if (method === 'GET' && segments.length === 2) return routeOrderDetail(request, second);
+      if (method === 'POST' && segments.length === 3 && (third === 'cancel' || third === 'complete')) {
+        return routeOrderAction(request, second, third);
+      }
     }
 
     return fail('NOT_FOUND');
@@ -714,7 +834,7 @@ export function createApp(options = {}) {
     } catch {
       pathname = '/';
     }
-    const finalize = (response) => ({ ...response, headers: withSecurityHeaders(response.headers ?? {}) });
+    const finalize = (response) => ({ ...response, headers: withSecurityHeaders(response.headers ?? {}, { hsts: config.cookieSecure }) });
     const query = new URLSearchParams(search);
     const at = typeof request.at === 'number' ? request.at : now();
     const headers = request.headers ?? {};

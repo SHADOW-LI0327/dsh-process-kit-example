@@ -57,13 +57,21 @@ const CONTRACT_VARS = [
   'NODE_ENV',
 ];
 
-const run = (cmd, args, options = {}) =>
-  spawnSync(cmd, args, {
+const run = (cmd, args, options = {}) => {
+  // Never point DOCKER_CONFIG at a non-existent directory: Docker then fails to load
+  // the compose CLI plugin and reports "unknown shorthand flag: 'f' in -f".
+  const env = { ...process.env, ...(options.env ?? {}) };
+  if (!env.DOCKER_CONFIG) delete env.DOCKER_CONFIG;
+  // Pin the local daemon: this suite runs `compose down -v`; inheriting a remote
+  // DOCKER_CONTEXT could delete another machine's volumes.
+  if (!env.DOCKER_CONTEXT) env.DOCKER_CONTEXT = 'default';
+  return spawnSync(cmd, args, {
     cwd: REPO_ROOT,
     encoding: 'utf8',
-    env: { ...process.env, DOCKER_CONFIG: process.env.DOCKER_CONFIG ?? '/tmp/dockercfg', ...(options.env ?? {}) },
+    env,
     timeout: options.timeoutMs ?? 120000,
   });
+};
 
 /** 跑一次备份入口脚本（单次备份 = 一条命令）。 */
 function runBackup(env) {

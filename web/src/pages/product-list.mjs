@@ -18,7 +18,7 @@ export function renderProductList(root, ctx = {}) {
       : products.filter((product) => product.name.toLowerCase().includes(keyword));
 
   const top = hero();
-  top.append(el('p', { class: 'hero__count', id: 'product-count' }, [`共 ${list.length} 件商品`]));
+  top.append(el('p', { class: 'hero__count', id: 'product-count', 'aria-live': 'polite' }, [`共 ${list.length} 件商品`]));
 
   // 首帧那份 HTML 里区块标题带 `id`、section 用 `aria-labelledby` 指向它；
   // 脚本接手后若把 `id` 丢了，首帧与重绘后就不是同一份结构（无障碍引用也会断）。

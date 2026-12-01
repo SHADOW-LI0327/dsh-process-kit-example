@@ -173,11 +173,21 @@ export function summary(label, cents) {
  * 订单卡：状态胶囊 / 订单号 / 商品行 / 合计 / 下单时间，整卡可点进详情。
  * 订单页与「我的」页共用同一份结构：两处各画一遍必然在改文案时漏掉一处。
  */
+const ORDER_STATUS = {
+  paid: { label: '已支付', tone: 'success' },
+  completed: { label: '已完成', tone: 'success' },
+  cancelled: { label: '已取消', tone: 'muted' },
+};
+
+export function orderStatus(order) {
+  return ORDER_STATUS[order.status] ?? { label: order.status, tone: 'muted' };
+}
+
 export function orderCard(order) {
   return el('article', { class: 'order', dataset: { orderNo: order.orderNo } }, [
     el('a', { class: 'order__link', href: `#/orders/${order.orderNo}` }, [
       el('div', { class: 'order__head' }, [
-        el('span', { class: 'badge badge--success' }, ['已支付']),
+        el('span', { class: `badge badge--${orderStatus(order).tone}` }, [orderStatus(order).label]),
         el('span', { class: 'order__no' }, [`订单号 ${order.orderNo}`]),
       ]),
       el('p', { class: 'order__items' }, [

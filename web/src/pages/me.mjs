@@ -37,6 +37,39 @@ export function renderMe(root, { error = null } = {}) {
     }
   });
 
+  const exportData = el('button', { class: 'btn btn--soft', type: 'button' }, ['导出我的数据']);
+  exportData.addEventListener('click', async () => {
+    try {
+      const snapshot = await api.exportData();
+      const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `my-data-${new Date().toISOString().slice(0, 10)}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+      setState({ notice: '数据已导出' });
+      renderMe(root, {});
+    } catch (caught) {
+      renderMe(root, { error: errorMessage(caught) });
+    }
+  });
+
+  const deleteAccount = el('button', { class: 'btn btn--danger', type: 'button' }, ['删除账号']);
+  deleteAccount.addEventListener('click', async () => {
+    const password = window.prompt('删除账号不可恢复。请输入密码确认：');
+    if (!password) return;
+    if (!window.confirm('确认删除账号？订单会保留但不再关联到你。')) return;
+    try {
+      await api.deleteAccount(password);
+      setState({ user: null, orders: [], orderFilter: 'all', notice: '账号已删除' });
+      await loadCart();
+      renderMe(root, {});
+    } catch (caught) {
+      renderMe(root, { error: errorMessage(caught) });
+    }
+  });
+
   // 账号卡：未登录时也要给出「这是什么」与唯一的下一步动作。
   const accountCard = el('section', { class: 'panel' }, [
     el('div', { class: 'line' }, [
@@ -50,7 +83,7 @@ export function renderMe(root, { error = null } = {}) {
         ? el('a', { class: 'btn', href: PATHS.cart }, ['看购物车'])
         : el('a', { class: 'btn btn--cta', href: PATHS.login }, ['登录']),
     ]),
-    user ? el('div', { class: 'actions' }, [logout]) : null,
+    user ? el('div', { class: 'actions' }, [exportData, deleteAccount, logout]) : null,
   ]);
 
   const pills = el(

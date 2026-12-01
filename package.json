@@ -9,9 +9,13 @@
     "test": "node --test 'test/**/*.test.mjs'",
     "process:journal": "node scripts/process/journal-append.mjs",
     "check:artifact-paths": "node scripts/process/check-artifact-paths.mjs",
-    "check:rules": "node scripts/process/check-rules.mjs"
+    "check:rules": "node scripts/process/check-rules.mjs",
+    "verify": "node scripts/ops/ci-local.mjs"
   },
   "devDependencies": {
-    "jsdom": "^30.1.2"
+    "jsdom": "^31.0.1"
+  },
+  "engines": {
+    "node": "^22.22.2 || >=24.15"
   }
 }

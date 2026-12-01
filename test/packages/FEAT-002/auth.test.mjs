@@ -520,3 +520,64 @@ test('合并且越限（E-19）', async () => {
     );
   });
 });
+
+test('账号导出与删除（F3 隐私切片）', async () => {
+  await withTempDb(async ({ dbPath }) => {
+    await withApp({ dbPath }, async (app) => {
+      const client = newClient(app);
+      const email = uniqueEmail('privacy');
+      await registerOrFail(client, email, PW);
+      const product = await productAt(client, 0);
+      await addItem(client, product.id, 1);
+      const order = payload(await client.post('/api/v1/orders'));
+
+      const exported = await client.get('/api/v1/auth/export');
+      assert.equal(exported.status, 200, `导出失败：${exported.raw}`);
+      const snapshot = payload(exported);
+      assert.equal(snapshot.user.email, email);
+      assert.equal(snapshot.orders.some((item) => item.orderNo === order.orderNo), true, '导出必须包含本人订单');
+
+      const wrong = await client.post('/api/v1/auth/delete', { password: `${PW}-wrong` });
+      assert.equal(wrong.status, 401, '删号口令错误必须 401');
+      assert.equal((await client.get('/api/v1/auth/me')).status, 200, '删号失败不得销毁账号');
+
+      const deleted = await client.post('/api/v1/auth/delete', { password: PW });
+      assert.equal(deleted.status, 200, `删号失败：${deleted.raw}`);
+      assert.equal(payload(deleted).deleted, true);
+      assert.equal((await client.get('/api/v1/auth/me')).status, 401, '删号后旧会话必须失效');
+      assert.equal((await login(newClient(app), email, PW)).status, 401, '删号后不得再登录');
+
+      const db = openDb(dbPath);
+      try {
+        const users = db.prepare('SELECT COUNT(*) AS c FROM users').get();
+        assert.equal(Number(users.c), 0, '用户行必须删除');
+        const rows = db.prepare('SELECT user_id FROM orders').all();
+        assert.equal(rows.length, 1, '订单应保留但去身份');
+        assert.equal(rows[0].user_id, null, '订单 user_id 必须置空');
+      } finally {
+        db.close();
+      }
+    });
+  });
+});
+
+test('登录失败按账号退避（OWASP 账号维度）', async () => {
+  await withDbApp({}, async (app) => {
+    const email = uniqueEmail('throttle');
+    const client = newClient(app);
+    await registerOrFail(client, email, PW);
+    for (let i = 0; i < 9; i += 1) {
+      const wrong = await login(newClient(app), email, `${PW}-wrong-${i}`);
+      assert.equal(wrong.status, 401, `第 ${i + 1} 次错误口令必须 401，实际 ${wrong.status}`);
+    }
+    const blocked = await login(newClient(app), email, `${PW}-wrong-10`);
+    assert.equal(blocked.status, 429, '第 10 次错误口令必须按账号退避为 429');
+    assert.match(String(blocked.headers['retry-after']), /^\d+$/, '429 必须带 Retry-After');
+    const correct = await login(newClient(app), email, PW);
+    assert.equal(correct.status, 200, '正确口令不得被他人用错误尝试锁死');
+    const other = uniqueEmail('throttle-other');
+    const otherClient = newClient(app);
+    await registerOrFail(otherClient, other, PW);
+    assert.equal((await login(otherClient, other, PW)).status, 200, '退避只能按账号，不得误伤其他账号');
+  });
+});

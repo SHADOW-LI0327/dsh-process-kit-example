@@ -18,10 +18,9 @@ export class ApiError extends Error {
 
 async function request(method, path, body) {
   const init = { method, headers: {}, credentials: 'same-origin' };
-  if (body !== undefined) {
-    init.headers['content-type'] = 'application/json';
-    init.body = JSON.stringify(body);
-  }
+  // 写端点统一要求 application/json；没有 body 的 POST（cancel/complete/logout）也要带。
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) init.headers['content-type'] = 'application/json';
+  if (body !== undefined) init.body = JSON.stringify(body);
 
   let res;
   try {
@@ -58,10 +57,14 @@ export const api = {
   submitOrder: () => request('POST', '/orders'),
   orders: (query = '') => request('GET', `/orders${query}`),
   order: (orderNo) => request('GET', `/orders/${encodeURIComponent(orderNo)}`),
+  cancelOrder: (orderNo) => request('POST', `/orders/${encodeURIComponent(orderNo)}/cancel`),
+  completeOrder: (orderNo) => request('POST', `/orders/${encodeURIComponent(orderNo)}/complete`),
   me: () => request('GET', '/auth/me'),
   register: (email, password) => request('POST', '/auth/register', { email, password }),
   login: (email, password) => request('POST', '/auth/login', { email, password }),
   logout: () => request('POST', '/auth/logout'),
+  exportData: () => request('GET', '/auth/export'),
+  deleteAccount: (password) => request('POST', '/auth/delete', { password }),
 };
 
 /** 统一的错误文案出口：服务端 `message` 原样用，网络类错误才用兜底串。 */

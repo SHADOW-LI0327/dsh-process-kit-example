@@ -425,6 +425,9 @@ test('安全响应头齐备（AC-24）', async () => {
         'x-content-type-options': 'nosniff',
         'referrer-policy': 'no-referrer',
         'x-frame-options': 'DENY',
+        'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+        'cross-origin-opener-policy': 'same-origin',
+        'cross-origin-resource-policy': 'same-origin',
       };
       const normalize = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
       for (const path of targets) {
@@ -445,6 +448,84 @@ test('安全响应头齐备（AC-24）', async () => {
           `${path} 的 CSP 内不得出现任何第三方域名（含协议字面），实际 ${csp}`,
         );
       }
+    });
+  });
+});
+
+test('CORS 不开放 + OPTIONS 不返回 2xx + 会话 cookie SameSite', async () => {
+  await withTempDb(async ({ dbPath }) => {
+    await withApp({ dbPath }, async (app) => {
+      const client = newClient(app);
+      const products = await client.get('/api/v1/products');
+      for (const name of Object.keys(products.headers)) {
+        assert.equal(name.startsWith('access-control-'), false, `不得开放 CORS 响应头：${name}`);
+      }
+      const options = await client.send('OPTIONS', '/api/v1/cart/items', { headers: { origin: 'https://evil.example' } });
+      assert.ok(options.status < 200 || options.status >= 300, `OPTIONS 不得返回 2xx，实际 ${options.status}`);
+      const registered = await register(client, uniqueEmail('same-site'), PW);
+      assert.equal(registered.status, 201);
+      const sid = registered.setCookies.find((line) => /^sid=/i.test(String(line)));
+      assert.match(String(sid), /SameSite=Lax/i, '会话 cookie 必须保留 SameSite=Lax');
+      assert.match(String(sid), /HttpOnly/i, '会话 cookie 必须 HttpOnly');
+    });
+  });
+});
+
+test('content-type 必须真的是 application/json（不可用参数伪装）', async () => {
+  await withTempDb(async ({ dbPath }) => {
+    await withApp({ dbPath }, async (app) => {
+      const client = newClient(app);
+      const product = await productAt(client, 0);
+      for (const contentType of [
+        'text/plain;charset=application/json',
+        'application/x-www-form-urlencoded;application/json',
+        'multipart/form-data;application/json',
+      ]) {
+        const res = await client.post(
+          '/api/v1/cart/items',
+          { productId: product.id, quantity: 1 },
+          { contentType },
+        );
+        assert.equal(res.status, 400, `伪装 content-type 必须 400：${contentType}`);
+        assert.equal(data(res).code, 'INVALID_BODY', `必须回 INVALID_BODY：${contentType}`);
+      }
+      const ok = await client.post('/api/v1/cart/items', { productId: product.id, quantity: 1 }, { contentType: 'application/json; charset=utf-8' });
+      assert.equal(ok.status, 201, '真正的 application/json 不得误伤');
+    });
+  });
+});
+
+test('跨源写请求拒绝（CSRF Origin 防线）', async () => {
+  await withTempDb(async ({ dbPath }) => {
+    await withApp({ dbPath }, async (app) => {
+      const client = newClient(app);
+      const product = await productAt(client, 0);
+      const bad = await client.post(
+        '/api/v1/cart/items',
+        { productId: product.id, quantity: 1 },
+        { headers: { origin: 'https://evil.example' } },
+      );
+      assert.equal(bad.status, 400, '跨源写请求必须被拒绝');
+      assert.equal(data(bad).code, 'INVALID_BODY', '跨源拒绝必须落在封闭错误词表内');
+      const good = await client.post(
+        '/api/v1/cart/items',
+        { productId: product.id, quantity: 1 },
+        { headers: { origin: `http://127.0.0.1:${app.port}` } },
+      );
+      assert.equal(good.status, 201, '同源写请求不得被误伤');
+    });
+  });
+});
+
+test('HSTS 只在 HTTPS 档下发（AC-24）', async () => {
+  await withTempDb(async ({ dbPath, path }) => {
+    await withApp({ dbPath, config: { COOKIE_SECURE: '1' } }, async (app) => {
+      const res = await newClient(app).get('/');
+      assert.equal(res.headers['strict-transport-security'], 'max-age=31536000', 'HTTPS 档必须下发 HSTS');
+    });
+    await withApp({ dbPath: path('dev.db') }, async (app) => {
+      const res = await newClient(app).get('/');
+      assert.equal(res.headers['strict-transport-security'], undefined, '开发 HTTP 档不得下发 HSTS（避免 localhost 被钉死）');
     });
   });
 });

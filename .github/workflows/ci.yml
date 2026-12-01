@@ -14,6 +14,8 @@ jobs:
           node-version: '24'
       - name: 安装开发依赖
         run: npm ci
+      - name: 依赖审计
+        run: npm audit --audit-level=high
       - name: 流程门禁 · 产物落点
         run: node scripts/process/check-artifact-paths.mjs
       - name: 流程门禁 · 台账自洽

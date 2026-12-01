@@ -26,6 +26,7 @@ import { DEFAULT_SEED } from '../../../server/src/seed.mjs';
 import {
   getStyleText,
   addItem,
+  data,
   getHtml,
   getOrders,
   newClient,
@@ -331,6 +332,57 @@ test('本地筛选不出网（AC-60）', async () => {
           [],
           `本地筛选**不得产生任何新请求**（含新增搜索端点），实际 ${JSON.stringify(during)}`,
         );
+      } finally {
+        await page.close();
+      }
+    });
+  });
+});
+
+test('订单生命周期：取消回补库存、完成后不可再取消', async () => {
+  await withTempDb(async ({ dbPath }) => {
+    await withApp({ dbPath }, async (app) => {
+      const client = newClient(app);
+      await registerOrFail(client, uniqueEmail('lifecycle'), PW);
+      const product = await productAt(client, 0);
+      const before = product.stock;
+
+      await addItem(client, product.id, 1);
+      const first = payload(await client.post('/api/v1/orders'));
+      assert.equal(first.status, 'paid');
+      assert.equal((await productAt(client, 0)).stock, before - 1, '下单必须扣库存');
+      const cancelled = await client.post(`/api/v1/orders/${encodeURIComponent(first.orderNo)}/cancel`);
+      assert.equal(cancelled.status, 200, `取消失败：${cancelled.raw}`);
+      assert.equal(payload(cancelled).status, 'cancelled');
+      assert.equal((await productAt(client, 0)).stock, before, '取消必须回补库存');
+      const cancelAgain = await client.post(`/api/v1/orders/${encodeURIComponent(first.orderNo)}/cancel`);
+      assert.equal(cancelAgain.status, 409, '重复取消必须 409');
+      assert.equal(data(cancelAgain).code, 'ORDER_STATE_CONFLICT');
+
+      await addItem(client, product.id, 1);
+      const second = payload(await client.post('/api/v1/orders'));
+      const completed = await client.post(`/api/v1/orders/${encodeURIComponent(second.orderNo)}/complete`);
+      assert.equal(completed.status, 200, `完成失败：${completed.raw}`);
+      assert.equal(payload(completed).status, 'completed');
+      const cancelCompleted = await client.post(`/api/v1/orders/${encodeURIComponent(second.orderNo)}/cancel`);
+      assert.equal(cancelCompleted.status, 409, '已完成订单不得取消');
+    });
+  });
+});
+
+test('订单详情页可完成订单并刷新状态（订单生命周期 UI）', async () => {
+  await withTempDb(async ({ dbPath }) => {
+    await withApp({ dbPath }, async (app) => {
+      const client = newClient(app);
+      await registerOrFail(client, uniqueEmail('lifecycle-ui'), PW);
+      const order = await placeOrder(client);
+      const page = await mountBrowser(app, { hash: `#/orders/${order.orderNo}`, cookie: client.cookieHeader() });
+      try {
+        assert.ok(page.text().includes('取消订单'), '已支付订单必须显示取消入口');
+        assert.equal(await page.clickText('确认完成'), true, '必须能点到「确认完成」');
+        await new Promise((r) => setTimeout(r, 350));
+        assert.match(page.text(), /已完成/, `完成操作后页面必须显示已完成，实际「${page.text().slice(0, 200)}」`);
+        assert.equal(page.text().includes('取消订单'), false, '已完成订单不得再显示取消入口');
       } finally {
         await page.close();
       }

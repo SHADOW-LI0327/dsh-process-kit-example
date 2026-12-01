@@ -14,13 +14,14 @@
     <script type="module" src="/src/main.mjs?v={{V_MAIN}}"></script>
   </head>
   <body>
+    <a class="skip-link" href="#view">跳到主要内容</a>
     <header class="topbar">
       <div class="topbar__inner">
         <a class="brand" href="#/products">
           <span class="brand__mark" aria-hidden="true">冲</span>
           <span class="brand__name">手冲小铺</span>
         </a>
-        <div class="search">
+        <div class="search" role="search">
           <input
             class="search__input"
             id="search-input"
@@ -33,11 +34,11 @@
       </div>
     </header>
 
-    <main class="page" id="view">
+    <main class="page" id="view" tabindex="-1">
       <section class="hero" aria-labelledby="hero-title">
         <p class="promo">满 99 元包邮</p>
         <h1 class="hero__title" id="hero-title">手冲器材 · 今日现货</h1>
-        <p class="hero__count" id="product-count">共 {{PRODUCT_COUNT}} 件商品</p>
+        <p class="hero__count" id="product-count" aria-live="polite">共 {{PRODUCT_COUNT}} 件商品</p>
         <p class="hero__note">
           演示站点：下单即视为已支付（假支付），不产生任何真实扣款，也不发真实快递。
         </p>
@@ -53,9 +54,9 @@
     </main>
 
     <nav class="tabbar" aria-label="底部导航">
-      <a class="tabbar__item is-active" data-tab="products" href="#/products">首页</a>
+      <a class="tabbar__item is-active" data-tab="products" href="#/products" aria-current="page">首页</a>
       <a class="tabbar__item" data-tab="cart" href="#/cart"
-        >购物车<span class="tabbar__count" id="tab-cart-count" hidden>0</span></a
+        >购物车<span class="tabbar__count" id="tab-cart-count" aria-live="polite" hidden>0</span></a
       >
       <a class="tabbar__item" data-tab="orders" href="#/orders">订单</a>
       <a class="tabbar__item" data-tab="me" href="#/me">我的</a>

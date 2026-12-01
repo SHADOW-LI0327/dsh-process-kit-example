@@ -5,11 +5,11 @@
  * 页面上不得出现任何订单内容，也不得用不同措辞暗示这一单到底存不存在。
  * 数据未返回时先给「加载中…」，避免出现一屏空白。
  */
-import { el, emptyState, pageHead } from '../components.mjs';
+import { banner, el, emptyState, orderStatus, pageHead } from '../components.mjs';
 import { money, shortTime } from '../format.mjs';
 import { PATHS } from '../routes.mjs';
 
-export function renderOrderDetail(root, { loading = false, order = null } = {}) {
+export function renderOrderDetail(root, { loading = false, order = null, error = null, onAction = null } = {}) {
   if (loading) {
     root.replaceChildren(
       pageHead('订单详情', '正在读取这一单'),
@@ -41,11 +41,24 @@ export function renderOrderDetail(root, { loading = false, order = null } = {}) 
     ]),
   );
 
+  const actions = order.status === 'paid' && onAction
+    ? (() => {
+        const cancel = el('button', { class: 'btn btn--soft', type: 'button' }, ['取消订单']);
+        cancel.addEventListener('click', () => {
+          if (window.confirm('确认取消这笔订单？库存会回补。')) onAction('cancel');
+        });
+        const complete = el('button', { class: 'btn btn--cta', type: 'button' }, ['确认完成']);
+        complete.addEventListener('click', () => onAction('complete'));
+        return el('div', { class: 'actions' }, [cancel, complete]);
+      })()
+    : null;
+
   root.replaceChildren(
     pageHead('订单详情', '按订单号查看'),
     el('section', { class: 'panel' }, [
+      error ? banner(error) : null,
       el('div', { class: 'order__head' }, [
-        el('span', { class: 'badge badge--success' }, ['已支付']),
+        el('span', { class: `badge badge--${orderStatus(order).tone}` }, [orderStatus(order).label]),
         el('span', { class: 'order__no' }, [`订单号 ${order.orderNo}`]),
       ]),
       el('p', { class: 'line__meta' }, [`下单时间 ${shortTime(order.createdAt)}`]),
@@ -54,6 +67,7 @@ export function renderOrderDetail(root, { loading = false, order = null } = {}) 
         el('span', { class: 'summary__label' }, ['合计']),
         el('span', { class: 'summary__value' }, [money(order.totalCents)]),
       ]),
+      actions,
     ]),
   );
 }

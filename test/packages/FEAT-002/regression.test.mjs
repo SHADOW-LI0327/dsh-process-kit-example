@@ -40,7 +40,7 @@ test('存量五面回归（AC-55）', async () => {
   assert.ok(files.length > 0, '测试包目录必须有用例文件');
   for (const rel of files) {
     const text = readRepoFile(rel);
-    for (const pattern of [/test\.skip\(/, /test\.todo\(/, /\btest\.only\(/, /describe\.skip\(/]) {
+    for (const pattern of [/test\.skip\(/, /test\.todo\(/, /\btest\.only\(/, /describe\.skip\(/, /\bt\.skip\(/, /\bt\.todo\(/]) {
       assert.equal(pattern.test(text), false, `${rel} 不得出现跳过 / 独占写法（${pattern.source}），本包不静默跳过量程`);
     }
   }

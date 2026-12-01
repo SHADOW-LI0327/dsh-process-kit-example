@@ -19,6 +19,7 @@ export const ERROR_CODES = {
   OUT_OF_STOCK: 409,
   INSUFFICIENT_STOCK: 409,
   EMAIL_TAKEN: 409,
+  ORDER_STATE_CONFLICT: 409,
   PAYLOAD_TOO_LARGE: 413,
   RATE_LIMITED: 429,
   INTERNAL_ERROR: 500,
@@ -44,6 +45,7 @@ export const ERROR_MESSAGES = {
   OUT_OF_STOCK: '该商品暂时缺货，无法加入购物车',
   INSUFFICIENT_STOCK: '库存不足，请调整购买件数',
   EMAIL_TAKEN: '该邮箱已注册，请直接登录',
+  ORDER_STATE_CONFLICT: '订单当前状态不支持该操作',
   PAYLOAD_TOO_LARGE: '请求内容过大，请减少提交内容后重试',
   RATE_LIMITED: '操作过于频繁，请稍后再试',
   INTERNAL_ERROR: '服务器内部错误，请稍后重试',
@@ -54,21 +56,27 @@ export const SECURITY_HEADERS = Object.freeze({
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   'x-frame-options': 'DENY',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+  'cross-origin-opener-policy': 'same-origin',
+  'cross-origin-resource-policy': 'same-origin',
   'content-security-policy':
     "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; " +
     "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
 });
 
-/** 给任意响应头叠加安全头；调用方显式给的值优先（便于 304 之类不带 body 的响应）。 */
-export function withSecurityHeaders(headers = {}) {
-  return { ...SECURITY_HEADERS, ...headers };
+/**
+ * 给任意响应头叠加安全头；调用方显式给的值优先（便于 304 之类不带 body 的响应）。
+ * HSTS 只在 HTTPS 档（COOKIE_SECURE=1）由 dispatch 显式打开，避免把 localhost 钉死。
+ */
+export function withSecurityHeaders(headers = {}, { hsts = false } = {}) {
+  return { ...SECURITY_HEADERS, ...(hsts ? { 'strict-transport-security': 'max-age=31536000' } : {}), ...headers };
 }
 
 /** 一次响应的中间表示：dispatch 只产出它，socket 与进程内 fetch 各自渲染。 */
 export function json(status, payload, headers = {}) {
   return {
     status,
-    headers: withSecurityHeaders({ 'content-type': 'application/json; charset=utf-8', ...headers }),
+    headers: withSecurityHeaders({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers }),
     body: JSON.stringify(payload),
   };
 }
